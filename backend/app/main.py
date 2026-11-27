@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from . import config, db, llm, scholar
-from .routers import auth, experiment, explore, gaps, mentors, novelty, writer
+from .routers import auth, experiment, explore, gaps, mentors, novelty, writer, payments
 
 log = logging.getLogger("research-mentor")
 
@@ -12,8 +12,8 @@ log = logging.getLogger("research-mentor")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init()
-    if not config.OPENROUTER_API_KEY:
-        log.warning("OPENROUTER_API_KEY is not set: AI features will return an error.")
+    if not config.GEMINI_API_KEY:
+        log.warning("GEMINI_API_KEY is not set: AI features will return an error.")
     if not config.OPENALEX_API_KEY:
         log.warning("OPENALEX_API_KEY is not set: paper search will hit OpenAlex's tiny keyless daily limit.")
     yield
@@ -21,7 +21,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Research Mentor AI", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
-for r in (auth, explore, novelty, gaps, experiment, writer, mentors):
+for r in (auth, explore, novelty, gaps, experiment, writer, mentors, payments):
     app.include_router(r.router)
 
 
@@ -37,4 +37,4 @@ async def scholar_error(_: Request, e: scholar.ScholarError):
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "llm_configured": bool(config.OPENROUTER_API_KEY), "openalex_key_configured": bool(config.OPENALEX_API_KEY), "model": config.MODEL, "fast_model": config.FAST_MODEL}
+    return {"ok": True, "llm_configured": bool(config.GEMINI_API_KEY), "openalex_key_configured": bool(config.OPENALEX_API_KEY), "model": config.MODEL, "fast_model": config.FAST_MODEL}

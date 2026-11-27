@@ -1,5 +1,5 @@
 // Every backend call lives here. Set VITE_API_URL in .env (default http://localhost:8000).
-const BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+const BASE = 'http://127.0.0.1:8000';
 const KEY = 'rm-token';
 let token = localStorage.getItem(KEY);
 
@@ -12,7 +12,7 @@ async function http(path, { method = 'GET', body, form } = {}) {
   if (body) headers['Content-Type'] = 'application/json';
   let res;
   try {
-    res = await fetch(`${BASE}${path}`, { method, headers, body: form || (body && JSON.stringify(body)) });
+    res = await fetch(`${BASE.replace(/\/$/, '')}${path}`, { method, headers, body: form || (body && JSON.stringify(body)) });
   } catch {
     throw new Error('Cannot reach the server. Is the backend running?');
   }
@@ -42,6 +42,8 @@ export const api = {
   mentors: {
     list: () => http('/api/mentors'),
     slots: (id, date) => http(`/api/mentors/${id}/slots?date=${date}`),
+    submitPayment: (body) => http('/api/payments/upi', {method:'POST',body}),
+    retry: (id) => http(`/api/payments/${id}/retry`, {method:'POST'}),
     book: (payload) => http('/api/bookings', { method: 'POST', body: payload }),
     mine: () => http('/api/bookings')
   }

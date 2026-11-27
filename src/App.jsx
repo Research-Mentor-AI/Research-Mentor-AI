@@ -37,7 +37,7 @@ export default function App() {
   const signup = (name, email, password) => enter(() => api.auth.signup(name, email, password));
   useEffect(() => {
     if (getToken()) api.auth.me().then(r => { setUser(r.user); setAuthenticated(true); }).catch(() => setToken(null)).finally(() => setBooting(false));
-    const out = () => { setAuthenticated(false); setUser(null); setPublicPage('home'); };
+    const out = () => { clearPersist(); setAuthenticated(false); setUser(null); setPublicPage('auth'); setAuthView('login'); setAuthError('Session expired. Please log in again.'); };
     window.addEventListener('rm-logout', out);
     return () => window.removeEventListener('rm-logout', out);
   }, []);
@@ -48,8 +48,8 @@ export default function App() {
   if (booting) return <div className="boot">Loading…</div>;
   if (!authenticated) {
     if (publicPage === 'home') return <LandingPage onLogin={() => { setPublicPage('auth'); setAuthView('login'); }} onSignup={() => { setPublicPage('auth'); setAuthView('signup'); }} />;
-    if (authView === 'login') return <LoginPage error={authError} busy={authBusy} onLogin={login} onSignup={() => setAuthView('signup')} onBack={() => { setAuthView('login'); setPublicPage('home'); }} />;
-    return <SignupPage error={authError} busy={authBusy} onSignup={signup} onLogin={() => setAuthView('login')} />;
+    if (authView === 'login') return <LoginPage error={authError} busy={authBusy} onLogin={login} onSignup={() => {setAuthError('');setAuthView('signup')}} onBack={() => { setAuthView('login'); setPublicPage('home'); }} />;
+    return <SignupPage error={authError} busy={authBusy} onSignup={signup} onLogin={() => {setAuthError('');setAuthView('login')}} onBack={() => setPublicPage('home')} />;
   }
   const label = active === 'help' ? 'Help & guide' : (navItems.find(n => n.id === active) || {}).label;
   return <div className="app-shell">

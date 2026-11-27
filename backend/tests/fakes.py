@@ -1,4 +1,4 @@
-"""Stand-ins for OpenRouter and OpenAlex, used ONLY by tests and the offline demo server."""
+"""Stand-ins for Gemini and OpenAlex, used ONLY by tests and the offline demo server."""
 import re
 
 

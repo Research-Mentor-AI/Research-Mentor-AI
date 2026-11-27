@@ -9,19 +9,27 @@ def run_with(status, payload):
     return asyncio.run(REAL_CHAT_JSON("s", "u", task="t"))
 
 
-def test_402_shows_openrouter_message():
-    with pytest.raises(llm.LLMError) as e:
-        run_with(402, {"error": {"message": "This request requires more credits, or fewer max_tokens. You requested up to 6000 tokens, but can only afford 900."}})
-    assert "can only afford 900" in str(e.value) and "openrouter.ai/credits" in str(e.value)
+def test_429_shows_quota_message():
+    with pytest.raises(llm.LLMError, match="quota or rate limit"):
+        run_with(429, {"error": {"message": "quota exceeded"}})
+
+
+def response(text, reason="STOP"):
+    return {"candidates": [{"content": {"parts": [{"text": text}]}, "finishReason": reason}]}
 
 
 def test_max_tokens_is_capped(monkeypatch):
     seen = {}
     def h(req):
-        import json; seen.update(json.loads(req.content)); return httpx.Response(200, json={"choices": [{"message": {"content": '{"ok": 1}'}}]})
+        import json
+        seen.update(json.loads(req.content))
+        assert req.headers["x-goog-api-key"] == llm.config.GEMINI_API_KEY
+        assert req.url.path.endswith(":generateContent")
+        return httpx.Response(200, json=response('{"ok": 1}'))
     llm._client = httpx.AsyncClient(transport=httpx.MockTransport(h))
     monkeypatch.setattr(llm.config, "MAX_OUTPUT_TOKENS", 1500)
-    assert asyncio.run(REAL_CHAT_JSON("s", "u", max_tokens=6000)) == {"ok": 1} and seen["max_tokens"] == 1500
+    assert asyncio.run(REAL_CHAT_JSON("s", "u", max_tokens=6000)) == {"ok": 1}
+    assert seen["generationConfig"]["maxOutputTokens"] == 1500
 
 
 def _flaky(skip):
@@ -58,10 +66,10 @@ def test_cut_off_answer_is_retried_with_more_room(monkeypatch):
     seen = []
 
     def h(req):
-        seen.append(json.loads(req.content)["max_tokens"])
+        seen.append(json.loads(req.content)["generationConfig"]["maxOutputTokens"])
         if len(seen) == 1:   # first answer is cut off mid-JSON
-            return httpx.Response(200, json={"choices": [{"message": {"content": '{"a": [1, 2'}, "finish_reason": "length"}]})
-        return httpx.Response(200, json={"choices": [{"message": {"content": '{"a": [1, 2]}'}, "finish_reason": "stop"}]})
+            return httpx.Response(200, json=response('{"a": [1, 2', "MAX_TOKENS"))
+        return httpx.Response(200, json=response('{"a": [1, 2]}'))
     llm._client = httpx.AsyncClient(transport=httpx.MockTransport(h))
     monkeypatch.setattr(llm.config, "MAX_OUTPUT_TOKENS", 6000)
     assert asyncio.run(REAL_CHAT_JSON("s", "u", max_tokens=800)) == {"a": [1, 2]}

@@ -28,9 +28,9 @@ def add_mentors(path=None) -> int:
         if db.run("SELECT id FROM mentors WHERE name=?", (name,), one=True):
             print(f"skipped (already exists): {name}")
             continue
-        db.run("INSERT INTO mentors(name,role,bio,expertise,price,rating,slots) VALUES (?,?,?,?,?,?,?)",
+        db.run("INSERT INTO mentors(name,role,bio,expertise,price,rating,slots,qualification) VALUES (?,?,?,?,?,?,?,?)",
                (name, m["role"], m.get("bio", ""), json.dumps(m["expertise"]), int(m.get("price", 0)), m.get("rating"),
-                json.dumps(m.get("slots", DEFAULT_SLOTS))), write=True)
+                json.dumps(m.get("slots", DEFAULT_SLOTS)), m.get("qualification", "")), write=True)
         print(f"added: {name}")
         added += 1
     print(f"Done. {added} mentor(s) added.")

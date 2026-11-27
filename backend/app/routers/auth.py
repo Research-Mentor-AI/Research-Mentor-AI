@@ -30,6 +30,8 @@ def signup(b: Signup):
         raise HTTPException(422, "Please enter a valid email address.")
     if len(b.password) < 6:
         raise HTTPException(422, "Password must be at least 6 characters.")
+    if len(b.password.encode()) > 72:
+        raise HTTPException(422, "Password must be at most 72 UTF-8 bytes.")
     try:
         uid = db.run("INSERT INTO users(name,email,password_hash) VALUES (?,?,?)", (name, email, auth.hash_password(b.password)), write=True)
     except sqlite3.IntegrityError:

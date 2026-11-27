@@ -70,14 +70,26 @@ def test_writer(client, auth):
     assert client.post("/api/writer/draft", json={"fields": f, "sections": ["References"]}, headers=auth).json()["References"] == "[1] Smith (2020). A paper."
 
 
-def test_mentors_and_bookings(client, auth):
+def test_mentors_and_bookings(client, auth, monkeypatch):
+    import hashlib, hmac
+    from app.routers import payments
+    monkeypatch.setenv("RAZORPAY_KEY_ID", "test")
+    monkeypatch.setenv("RAZORPAY_KEY_SECRET", "secret")
+    monkeypatch.setattr(payments, "gateway", lambda method, path, **kw: {"id":"order_test"} if method=="POST" else {"order_id":"order_test","amount":50000,"currency":"INR","status":"captured"})
     m = {"name": "Dr. Test Mentor", "role": "Professor", "expertise": ["NLP"], "price": 500}
     assert client.post("/api/admin/mentors", json=m).status_code == 403
     mid = client.post("/api/admin/mentors", json=m, headers={"X-Admin-Key": "admin"}).json()["id"]
     assert client.get("/api/mentors", headers=auth).json()["mentors"][0]["initials"] == "TM"
     day = (dt.date.today() + dt.timedelta(days=2)).isoformat()
-    assert client.post("/api/bookings", json={"mentor_id": mid, "date": day, "slot": "10:00 AM", "note": "hi"}, headers=auth).status_code == 200
-    assert client.post("/api/bookings", json={"mentor_id": mid, "date": day, "slot": "10:00 AM"}, headers=auth).status_code == 409
+    payload = {"mentor_id":mid,"date":day,"slot":"10:00 AM","note":"hi"}
+    assert client.post("/api/bookings", json=payload, headers=auth).status_code == 402
+    order = client.post("/api/payments/order",json=payload,headers=auth).json()
+    proof = {"booking_id":order["booking_id"],"razorpay_order_id":"order_test","razorpay_payment_id":"pay_test","razorpay_signature":"bad"}
+    assert client.post("/api/payments/verify",json=proof,headers=auth).status_code == 400
+    assert client.get("/api/bookings",headers=auth).json()["bookings"] == []
+    proof["razorpay_signature"] = hmac.new(b"secret",b"order_test|pay_test",hashlib.sha256).hexdigest()
+    assert client.post("/api/payments/verify",json=proof,headers=auth).status_code == 200
+    assert client.post("/api/payments/order", json=payload, headers=auth).status_code == 409
     s = client.get(f"/api/mentors/{mid}/slots", params={"date": day}, headers=auth).json()["slots"]
     assert [x["booked"] for x in s][:2] == [False, True] or any(x["booked"] for x in s)
     assert client.get("/api/bookings", headers=auth).json()["bookings"][0]["mentor"] == "Dr. Test Mentor"

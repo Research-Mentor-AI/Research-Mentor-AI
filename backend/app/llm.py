@@ -1,5 +1,7 @@
-"""OpenRouter client. Every AI answer in the app goes through chat_json()."""
-import asyncio, json, re
+"""Direct Gemini REST client; preserves the shared chat_json interface."""
+import asyncio
+import json
+import re
 import httpx
 from . import config
 
@@ -19,66 +21,74 @@ def _http() -> httpx.AsyncClient:
 
 
 def parse_json(text: str) -> dict:
-    text = (text or "").strip()
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.I)
+    text = (text or '').strip()
+    text = re.sub(r'^```(?:json)?\s*|\s*```$', '', text, flags=re.I)
     try:
-        return json.loads(text)
+        value = json.loads(text)
     except ValueError:
-        a, b = text.find("{"), text.rfind("}")
-        if a >= 0 and b > a:
-            return json.loads(text[a:b + 1])
-        raise
+        a, b = text.find('{'), text.rfind('}')
+        if a < 0 or b <= a:
+            raise
+        value = json.loads(text[a:b + 1])
+    if not isinstance(value, dict):
+        raise ValueError('Expected a JSON object')
+    return value
 
 
-def _content(data: dict) -> str:
-    msg = data["choices"][0]["message"].get("content")
-    if isinstance(msg, list):
-        msg = "".join(p.get("text", "") for p in msg if isinstance(p, dict))
-    return msg or ""
-
-
-async def chat_json(system: str, user: str, *, task: str = "", model: str | None = None,
+async def chat_json(system: str, user: str, *, task: str = '', model: str | None = None,
                     max_tokens: int = 4000, temperature: float = 0.3) -> dict:
-    """Ask the model for a JSON object. `task` is only a label (logs / tests)."""
-    if not config.OPENROUTER_API_KEY:
-        raise LLMError("OPENROUTER_API_KEY is not set on the server.")
-    body = {"model": model or config.MODEL, "max_tokens": min(max_tokens, config.MAX_OUTPUT_TOKENS), "temperature": temperature,
-            "response_format": {"type": "json_object"},
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
-    headers = {"Authorization": f"Bearer {config.OPENROUTER_API_KEY}", "HTTP-Referer": config.APP_URL, "X-Title": "Research Mentor AI"}
-    last = "unknown error"
+    if not config.GEMINI_API_KEY:
+        raise LLMError('GEMINI_API_KEY is not set in backend/.env.')
+    selected = (model or config.MODEL).removeprefix('models/')
+    if not re.fullmatch(r'[A-Za-z0-9._-]+', selected):
+        raise LLMError('Invalid Gemini model name in backend/.env.')
+    generation = {'maxOutputTokens': min(max_tokens, config.MAX_OUTPUT_TOKENS),
+                  'temperature': temperature, 'responseMimeType': 'application/json'}
+    if selected.startswith('gemini-3.1-flash-lite'):
+        generation['thinkingConfig'] = {'thinkingLevel': 'MINIMAL'}
+    body = {'systemInstruction': {'parts': [{'text': system}]},
+            'contents': [{'role': 'user', 'parts': [{'text': user}]}],
+            'generationConfig': generation}
+    url = f'{config.GEMINI_BASE}/models/{selected}:generateContent'
+    headers = {'x-goog-api-key': config.GEMINI_API_KEY}
+    last = 'unknown error'
     for attempt in range(4):
         try:
-            r = await _http().post(f"{config.OPENROUTER_BASE}/chat/completions", json=body, headers=headers)
+            r = await _http().post(url, json=body, headers=headers)
         except httpx.HTTPError as e:
-            last = f"network error ({type(e).__name__})"
-            await asyncio.sleep(1.5 * (attempt + 1))
-            continue
-        if r.status_code == 400 and "response_format" in body:   # model without JSON mode
-            body.pop("response_format")
-            continue
-        if r.status_code == 401:
-            raise LLMError("OpenRouter rejected the API key.")
-        if r.status_code == 402:
-            try:
-                detail = r.json()["error"]["message"]
-            except (ValueError, KeyError, TypeError):
-                detail = "payment required"
-            raise LLMError(f"OpenRouter says: {detail} Add credits at openrouter.ai/credits, "
-                           "or set a cheaper OPENROUTER_MODEL / a lower MAX_OUTPUT_TOKENS in backend/.env.")
-        if r.status_code in (408, 429, 500, 502, 503, 504):
-            last = f"OpenRouter busy ({r.status_code})"
+            last = f'network error ({type(e).__name__})'
+        else:
+            if r.status_code in (401, 403):
+                raise LLMError('Gemini rejected the API key or project access. Check Google AI Studio.')
+            if r.status_code == 429:
+                raise LLMError('Gemini quota or rate limit reached. Check Google AI Studio usage and retry later.')
+            if r.status_code == 404:
+                raise LLMError('Gemini model not found or unavailable. Check GEMINI_MODEL and GEMINI_FAST_MODEL.')
+            if r.status_code in (408, 500, 502, 503, 504):
+                last = f'Gemini temporarily unavailable ({r.status_code})'
+            elif r.status_code >= 400:
+                raise LLMError(f'Gemini rejected the request ({r.status_code}). Check the API key, model and project configuration.')
+            else:
+                try:
+                    data = r.json()
+                    if data.get('promptFeedback', {}).get('blockReason'):
+                        raise LLMError('Gemini blocked the prompt. Revise the input and retry.')
+                    candidate = data['candidates'][0]
+                    reason = candidate.get('finishReason')
+                    if reason == 'MAX_TOKENS':
+                        last = 'the answer exceeded the output token limit'
+                        limit = generation['maxOutputTokens']
+                        if limit >= config.MAX_OUTPUT_TOKENS:
+                            break
+                        generation['maxOutputTokens'] = min(limit * 2, config.MAX_OUTPUT_TOKENS)
+                        continue
+                    if reason and reason != 'STOP':
+                        raise LLMError(f'Gemini stopped generation ({reason}). Revise the input and retry.')
+                    parts = candidate.get('content', {}).get('parts', [])
+                    return parse_json(''.join(p.get('text', '') for p in parts if not p.get('thought')))
+                except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+                    last = 'the model returned invalid JSON'
+                    generation['temperature'] = 0.1
+        if attempt < 3:
             await asyncio.sleep(2 * (attempt + 1))
-            continue
-        if r.status_code >= 400:
-            raise LLMError(f"OpenRouter error {r.status_code}: {r.text[:200]}")
-        data = r.json()
-        try:
-            return parse_json(_content(data))
-        except (ValueError, KeyError, IndexError):
-            last = "the model returned invalid JSON"
-            body["temperature"] = 0.1
-            if (data.get("choices") or [{}])[0].get("finish_reason") == "length":   # answer was cut off: allow more room
-                last = "the answer was too long for the output limit"
-                body["max_tokens"] = min(body["max_tokens"] * 2, config.MAX_OUTPUT_TOKENS)
-    raise LLMError(f"The AI could not complete this request: {last}. Please try again.")
+    raise LLMError(f'The AI could not complete this request: {last}. Please try again.')

@@ -26,6 +26,10 @@ def _conn():
 def init():
     c = _conn()
     c.executescript(SCHEMA)
+    for table, columns in {'mentors': {'qualification': "TEXT DEFAULT ''"}, 'bookings': {'status': "TEXT NOT NULL DEFAULT 'confirmed'", 'amount': 'INTEGER DEFAULT 0', 'order_id': 'TEXT', 'payment_id': 'TEXT', 'email_sent': 'INTEGER DEFAULT 0', 'airtable_synced': 'INTEGER DEFAULT 0'}}.items():
+        existing = {r['name'] for r in c.execute(f'PRAGMA table_info({table})')}
+        for name, definition in columns.items():
+            if name not in existing: c.execute(f'ALTER TABLE {table} ADD COLUMN {name} {definition}')
     c.commit()
     c.close()
 
